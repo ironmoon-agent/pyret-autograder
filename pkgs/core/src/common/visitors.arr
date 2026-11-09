@@ -25,7 +25,8 @@ provide:
   make-program-appender,
   make-program-prepender,
   nothing-stripper,
-  top-level-checks
+  top-level-checks,
+  top-level-fun
 end
 
 import ast as A
@@ -130,6 +131,10 @@ end
 
 fun top-level-checks(stx :: A.Program) -> List<A.Expr>:
   body-stmts(stx.block).filter(A.is-s-check)
+end
+
+fun top-level-fun(stx :: A.Program, name :: String) -> Option<A.Expr>:
+  body-stmts(stx.block).find(lam(stmt): A.is-s-fun(stmt) and (stmt.name == name) end)
 end
 
 fun is-nothing-stmt(stmt :: A.Expr) -> Boolean:

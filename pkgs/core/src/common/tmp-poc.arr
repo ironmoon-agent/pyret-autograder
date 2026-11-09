@@ -20,6 +20,7 @@ include file("../utils/general.arr")
 import file("../core.arr") as C
 import file("../grading.arr") as G
 import file("./repl-runner.arr") as R
+import file("./visitors.arr") as V
 import ast as A
 import file("../../poc/jsonutils.arr") as JU
 import render-error-display as RED
@@ -66,18 +67,31 @@ fun sum-summaries(blocks) -> Either<String, BlockSummary>:
   end
 end
 
-fun handle(res, path, selector :: R.CheckSelector):
-  cases (Either) res:
-  | left(err) => left(err)
-  | right({json; program}) =>
-    blocks = JU.pson(json).get(path)
-    selected = cases (R.CheckSelector) selector:
+fun selected-checks(selector :: R.CheckSelector):
+  lam(blocks, _):
+    cases (R.CheckSelector) selector:
       | check-named(name) => right([list: blocks.find-match("name", name)])
       | all-checks => blocks.elements()
     end
-    summed = cases (Either) selected:
+  end
+end
+
+fun where-block-of(fun-name :: String):
+  lam(blocks, program):
+    cases (Option) V.top-level-fun(program, fun-name):
+      | none => left("no top-level fun " + fun-name)
+      | some(f) => right([list: blocks.find-match("loc", f.l.format(true))])
+    end
+  end
+end
+
+fun handle(res, path, find-blocks):
+  cases (Either) res:
+  | left(err) => left(err)
+  | right({json; program}) =>
+    summed = cases (Either) find-blocks(JU.pson(json).get(path), program):
       | left(ops) => left("cannot find json: " + to-repr(ops))
-      | right(shadow selected) => sum-summaries(selected)
+      | right(selected) => sum-summaries(selected)
     end
     cases (Either) summed:
     | left(err) => left(err)
@@ -96,14 +110,14 @@ fun tmp-run-with-alternate-impl(
   student-path :: String, alt-impl-path :: String, fun-name :: String
 ) -> AiInfo:
   res = R.run-with-alternate-impl(student-path, alt-impl-path, fun-name)
-  handle(res, student-path, R.check-named(fun-name))
+  handle(res, student-path, where-block-of(fun-name))
 end
 
 fun tmp-run-with-alternate-checks(
   student-path :: String, check-path :: String, selector :: R.CheckSelector
 ) -> AcInfo:
   res = R.run-with-alternate-checks(student-path, check-path, selector)
-  handle(res, check-path, selector)
+  handle(res, check-path, selected-checks(selector))
 end
 
 fun tmp-fmt-runtime-err(err :: R.RunChecksErr) -> String:
