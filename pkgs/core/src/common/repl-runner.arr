@@ -29,6 +29,8 @@ import runtime-lib as RT
 import load-lib as LL
 import require-util as RU
 import file("./visitors.arr") as V
+import file("./slicing.arr") as SL
+import npm("pyret-lang", "../../src/arr/compiler/name-index.arr") as NI
 import file("./ast.arr") as CA
 include js-file("./runtime")
 import js-file("./interop/extract") as EX
@@ -116,10 +118,10 @@ fun run-with-alternate-impl(
     cases(Either) CA.parse-path(alt-impl-path):
     | left(err) => left(ai-cannot-parse-alt-impl(err))
     | right(alt-impl) =>
-      cases(Either) replace-fun(student, alt-impl, fun-name):
+      cases(Either) compose-alt-impl(student, alt-impl, fun-name):
       | left(err) => left(err)
       | right(to-run) =>
-        filtered-checks = remove-checks(to-run, some(fun-name))
+        filtered-checks = remove-checks(to-run.visit(V.shadow-visitor), some(fun-name))
         cases(Either) run(filtered-checks):
         | left(err) => left(ai-run-err(err))
         | right(res) => right(res)
@@ -129,18 +131,43 @@ fun run-with-alternate-impl(
   end
 end
 
-fun replace-fun(
-  base :: A.Program, replacement :: A.Program, fun-name :: String
-) -> Either<RunAltImplErr, A.Program> block:
-  fun-extractor = V.make-fun-extractor(fun-name)
-  replacement.visit(fun-extractor)
-  cases(Option) fun-extractor.get-target():
-    | none => left(ai-missing-replacement-fun(fun-name))
-    | some(f) =>
-      fun-to-splice = f.visit(V.shadow-visitor)
-      fun-splicer = V.make-fun-splicer(fun-to-splice)
-      right(base.visit(fun-splicer))
+fun compose-alt-impl(
+  student :: A.Program, alt-impl :: A.Program, fun-name :: String
+) -> Either<RunAltImplErr, A.Program>:
+  typed-alt-impl = SL.with-types-of(alt-impl, student)
+  cases(Either) name-index(student):
+    | left(problems) => left(ai-run-err(compile-error(problems, student)))
+    | right(student-index) =>
+      cases(Either) name-index(typed-alt-impl):
+        | left(problems) => left(ai-run-err(compile-error(problems, typed-alt-impl)))
+        | right(alt-index) =>
+          cases(Option) SL.compose-alt-impl(student, student-index, typed-alt-impl, alt-index, fun-name):
+            | none => left(ai-missing-replacement-fun(fun-name))
+            | some(program) => right(program)
+          end
+      end
   end
+end
+
+fun name-index(program :: A.Program) -> Either<List<CS.CompileResult>, NI.NameIndex> block:
+  doc: "The name index resolve-names builds for program, or its compile errors."
+  locator = repl.make-definitions-locator(lam(): nothing end, CS.standard-globals).{
+    method get-module(self): CL.pyret-ast(program) end
+  }
+  var found = left(empty)
+  CL.compile-program(CL.compile-worklist(CLI.module-finder, locator, context), CS.default-compile-options.{
+    collect-all: true,
+    method on-compile(self, compiled, loadable, trace) block:
+      when compiled.uri() == locator.uri():
+        found := cases(CS.CompileResult) loadable.result-printer:
+          | ok(_) => right(trace.find(lam(p): p.name == "Resolved names" end).value.result.name-index)
+          | err(_) => left([list: loadable.result-printer])
+        end
+      end
+      loadable
+    end
+  })
+  found
 end
 
 #--------------------------run-with-alternate-checks--------------------------#
