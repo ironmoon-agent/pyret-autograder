@@ -27,7 +27,7 @@ remove-all-checks = V.make-check-filter(lam(_): false end)
 
 fun strip(src :: String) -> String:
   parsed = PP.surface-parse(src, "test")
-  pretty(parsed.visit(remove-all-checks).visit(V.nothing-stripper))
+  pretty(parsed.visit(remove-all-checks))
 end
 
 fun expect(src :: String) -> String:
@@ -45,12 +45,30 @@ check "removing a check between funs preserves their letrec grouping":
   ```)
 end
 
-check "nothing in a function body is not stripped":
+check "a dropped final check leaves its value, nothing, and the program's own nothing stays":
   strip(```
     fun f() -> Nothing: nothing end
     check: f() is nothing end
   ```) is expect(```
     fun f() -> Nothing: nothing end
+    nothing
+  ```)
+end
+
+check "a check between nested funs is dropped without splitting their letrec group":
+  strip(```
+    fun outer() block:
+      fun f(): g() end
+      check: f() is 1 end
+      fun g(): 1 end
+      f()
+    end
+  ```) is expect(```
+    fun outer() block:
+      fun f(): g() end
+      fun g(): 1 end
+      f()
+    end
   ```)
 end
 

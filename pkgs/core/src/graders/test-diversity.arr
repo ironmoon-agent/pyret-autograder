@@ -360,7 +360,6 @@ fun instrument(
     # TODO: this should remove all irrelevant code. see #16
     student-checks-removed = wrapped
       .visit(V.make-check-filter(_ == fn))
-      .visit(V.nothing-stripper)
     with-checks = student-checks-removed.visit(V.make-program-appender(checks))
     cases (A.Program) with-checks:
     | s-program(l, uses, p, ptypes, provides, imports, body) =>

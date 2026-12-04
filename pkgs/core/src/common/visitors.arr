@@ -24,7 +24,6 @@ provide:
   make-check-filter,
   make-program-appender,
   make-program-prepender,
-  nothing-stripper,
   top-level-checks,
   top-level-fun
 end
@@ -85,21 +84,25 @@ fun make-check-extractor(target-name :: String) block:
 end
 
 fun make-check-filter(pred :: (String -> Boolean)):
+  doc: ```
+       Drops each check block and where block whose name pred refuses. A block
+       whose last statement was a dropped check block ends in `nothing`, the
+       value the check block had, so it keeps its value and is never empty.
+       ```
+  fun dropped(stmt :: A.Expr) -> Boolean: A.is-s-check(stmt) and not(pred(stmt.name)) end
   A.default-map-visitor.{
-    method s-check(self, l, name, body, keyword-check):
-      if pred(name):
-        A.s-check(l, name, body.visit(self), keyword-check)
+    method s-block(self, l, stmts):
+      kept = stmts.filter(lam(stmt): not(dropped(stmt)) end).map(_.visit(self))
+      if is-link(stmts) and dropped(stmts.last()):
+        A.s-block(l, kept + [list: A.s-id(stmts.last().l, A.s-name(stmts.last().l, "nothing"))])
       else:
-        A.s-id(l, A.s-name(l, "nothing"))
+        A.s-block(l, kept)
       end
     end,
 
     method s-fun(self, l, name, params, args, ann, doc, body, _check-loc, _check, blocky):
-      if pred(name):
-        A.s-fun(l, name, params, args, ann, doc, body, _check-loc, _check, blocky)
-      else:
-        A.s-fun(l, name, params, args, ann, doc, body, _check-loc, none, blocky)
-      end
+      A.s-fun(l, name, params, args.map(_.visit(self)), ann.visit(self), doc, body.visit(self), _check-loc,
+        if pred(name): self.option(_check) else: none end, blocky)
     end
   }
 end
@@ -136,22 +139,3 @@ end
 fun top-level-fun(stx :: A.Program, name :: String) -> Option<A.Expr>:
   body-stmts(stx.block).find(lam(stmt): A.is-s-fun(stmt) and (stmt.name == name) end)
 end
-
-fun is-nothing-stmt(stmt :: A.Expr) -> Boolean:
-  cases (A.Expr) stmt:
-    | s-id(_, name) =>
-      cases (A.Name) name:
-        | s-name(_, str) => str == "nothing"
-        | else => false
-      end
-    | else => false
-  end
-end
-
-fun drop-nothing-stmts(stmts :: List<A.Expr>) -> List<A.Expr>:
-  kept = stmts.filter(lam(stmt): not(is-nothing-stmt(stmt)) end)
-  if is-empty(kept): stmts else: kept end
-end
-
-# slight hack, can strip top-level student stmts too, but should be fine
-nothing-stripper = block-transformer(drop-nothing-stmts)
